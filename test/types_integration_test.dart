@@ -333,7 +333,7 @@ void main() {
   });
 
   group('Integration Test - Complex Scenario', () {
-    test('All types working together in complex drawing', () {
+    test('All types working together in complex drawing', () async {
       // Create a complex drawing that uses all the types we've tested
       final recorder = PictureRecorder();
       final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, 300, 300));
@@ -386,7 +386,7 @@ void main() {
         atlasPixels[idx + 3] = 255; // A
       }
 
-      final atlasImage = createPureDartImage(atlasPixels, 4, 4);
+      final atlasImage = await createPureDartImage(atlasPixels, 4, 4);
 
       // Use raw atlas drawing with typed arrays
       final transforms = Float32List(4); // 1 RSTransform

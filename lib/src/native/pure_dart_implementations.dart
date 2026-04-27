@@ -1376,10 +1376,8 @@ class _PureDartPicture implements Picture {
 
   void _fillPolygon(List<Offset> points, Uint8List pixels, int width,
       int height, int r, int g, int b, int a, {Gradient? shader}) {
-    // Simple polygon fill using scanline algorithm
     if (points.length < 3) return;
 
-    // Find bounding box
     double minY = points.first.dy;
     double maxY = points.first.dy;
     for (final point in points) {
@@ -1390,44 +1388,91 @@ class _PureDartPicture implements Picture {
     final startY = math.max(0, minY.floor());
     final endY = math.min(height, maxY.ceil());
 
-    // For each scanline
     for (int y = startY; y < endY; y++) {
-      final intersections = <double>[];
+      final List<int> counts = List.filled(width, 0);
 
-      // Find intersections with polygon edges
-      for (int i = 0; i < points.length - 1; i++) {
-        final p1 = points[i];
-        final p2 = points[i + 1];
+      for (double sy in [0.25, 0.75]) {
+        final curY = y + sy;
+        final intersections = <double>[];
+        for (int i = 0; i < points.length - 1; i++) {
+          final p1 = points[i];
+          final p2 = points[i + 1];
+          if ((p1.dy <= curY && p2.dy > curY) || (p2.dy <= curY && p1.dy > curY)) {
+            final x = p1.dx + (curY - p1.dy) * (p2.dx - p1.dx) / (p2.dy - p1.dy);
+            intersections.add(x);
+          }
+        }
+        intersections.sort();
 
-        if ((p1.dy <= y && p2.dy > y) || (p2.dy <= y && p1.dy > y)) {
-          // Edge crosses the scanline
-          final x = p1.dx + (y - p1.dy) * (p2.dx - p1.dx) / (p2.dy - p1.dy);
-          intersections.add(x);
+        for (int i = 0; i < intersections.length - 1; i += 2) {
+          final double xStart = intersections[i];
+          final double xEnd = intersections[i + 1];
+
+          final int startPixel = math.max(0, xStart.floor());
+          final int endPixel = math.min(width - 1, xEnd.ceil());
+
+          for (int px = startPixel; px <= endPixel; px++) {
+            if (px + 0.25 >= xStart && px + 0.25 <= xEnd) counts[px]++;
+            if (px + 0.75 >= xStart && px + 0.75 <= xEnd) counts[px]++;
+          }
         }
       }
 
-      // Sort intersections
-      intersections.sort();
+      for (int x = 0; x < width; x++) {
+        final int count = counts[x];
+        if (count == 0) continue;
 
-      // Fill between pairs of intersections
-      for (int i = 0; i < intersections.length - 1; i += 2) {
-        final startX = math.max(0, intersections[i].round());
-        final endX = math.min(width, intersections[i + 1].round());
+        final int finalA = (a * count) ~/ 4;
+        final index = (y * width + x) * 4;
+        if (index < 0 || index + 3 >= pixels.length) continue;
 
-        for (int x = startX; x < endX; x++) {
-          final index = (y * width + x) * 4;
-          if (index >= 0 && index < pixels.length - 3) {
-            if (shader != null) {
-              final c = _getGradientColor(shader, x.toDouble(), y.toDouble());
-              pixels[index] = (c.r * 255).round() & 0xff;
-              pixels[index + 1] = (c.g * 255).round() & 0xff;
-              pixels[index + 2] = (c.b * 255).round() & 0xff;
-              pixels[index + 3] = (c.a * 255).round() & 0xff;
-            } else {
-              pixels[index] = r;
-              pixels[index + 1] = g;
-              pixels[index + 2] = b;
-              pixels[index + 3] = a;
+        if (shader != null) {
+          final c = _getGradientColor(shader, x.toDouble(), y.toDouble());
+          final int sa = (c.a * 255 * count / 4).round() & 0xff;
+          final int sr = (c.r * 255).round() & 0xff;
+          final int sg = (c.g * 255).round() & 0xff;
+          final int sb = (c.b * 255).round() & 0xff;
+
+          // Simple blend with destination
+          final dstA = pixels[index + 3];
+          final outA = (sa + dstA * (255 - sa) ~/ 255).clamp(0, 255);
+          if (outA > 0) {
+            pixels[index] =
+                ((sr * sa + pixels[index] * dstA * (255 - sa) ~/ 255) ~/ outA)
+                    .clamp(0, 255);
+            pixels[index + 1] =
+                ((sg * sa + pixels[index + 1] * dstA * (255 - sa) ~/ 255) ~/
+                        outA)
+                    .clamp(0, 255);
+            pixels[index + 2] =
+                ((sb * sa + pixels[index + 2] * dstA * (255 - sa) ~/ 255) ~/
+                        outA)
+                    .clamp(0, 255);
+            pixels[index + 3] = outA;
+          }
+        } else {
+          if (finalA == 255) {
+            pixels[index] = r;
+            pixels[index + 1] = g;
+            pixels[index + 2] = b;
+            pixels[index + 3] = 255;
+          } else {
+            final dstA = pixels[index + 3];
+            final outA = (finalA + dstA * (255 - finalA) ~/ 255).clamp(0, 255);
+            if (outA > 0) {
+              pixels[index] =
+                  ((r * finalA + pixels[index] * dstA * (255 - finalA) ~/ 255) ~/
+                          outA)
+                      .clamp(0, 255);
+              pixels[index + 1] = ((g * finalA +
+                          pixels[index + 1] * dstA * (255 - finalA) ~/ 255) ~/
+                      outA)
+                  .clamp(0, 255);
+              pixels[index + 2] = ((b * finalA +
+                          pixels[index + 2] * dstA * (255 - finalA) ~/ 255) ~/
+                      outA)
+                  .clamp(0, 255);
+              pixels[index + 3] = outA;
             }
           }
         }
@@ -1993,49 +2038,71 @@ class _PureDartPicture implements Picture {
     final endY = math.min(height, maxY.ceil());
 
     for (int y = startY; y < endY; y++) {
-      final intersections = <double>[];
-      for (final sp in polys) {
-        for (int k = 0; k < sp.length - 1; k++) {
-          final p1y = sp[k].dy + dy;
-          final p2y = sp[k + 1].dy + dy;
-          if ((p1y <= y && p2y > y) || (p2y <= y && p1y > y)) {
-            final p1x = sp[k].dx + dx;
-            final p2x = sp[k + 1].dx + dx;
-            intersections
-                .add(p1x + (y - p1y) * (p2x - p1x) / (p2y - p1y));
+      // Use 2x2 supersampling for anti-aliasing
+      final List<int> counts = List.filled(width, 0);
+
+      for (double sy in [0.25, 0.75]) {
+        final curY = y + sy;
+        final intersections = <double>[];
+        for (final sp in polys) {
+          for (int k = 0; k < sp.length - 1; k++) {
+            final p1y = sp[k].dy + dy;
+            final p2y = sp[k + 1].dy + dy;
+            if ((p1y <= curY && p2y > curY) || (p2y <= curY && p1y > curY)) {
+              final p1x = sp[k].dx + dx;
+              final p2x = sp[k + 1].dx + dx;
+              intersections
+                  .add(p1x + (curY - p1y) * (p2x - p1x) / (p2y - p1y));
+            }
+          }
+        }
+        intersections.sort();
+
+        for (int k = 0; k + 1 < intersections.length; k += 2) {
+          final double xStart = intersections[k];
+          final double xEnd = intersections[k + 1];
+
+          final int startPixel = math.max(0, xStart.floor());
+          final int endPixel = math.min(width - 1, xEnd.ceil());
+
+          for (int px = startPixel; px <= endPixel; px++) {
+            // Check two horizontal samples per pixel
+            if (px + 0.25 >= xStart && px + 0.25 <= xEnd) counts[px]++;
+            if (px + 0.75 >= xStart && px + 0.75 <= xEnd) counts[px]++;
           }
         }
       }
-      intersections.sort();
 
-      for (int k = 0; k + 1 < intersections.length; k += 2) {
-        final startX = math.max(0, intersections[k].round());
-        final endX = math.min(width, intersections[k + 1].round());
-        for (int x = startX; x < endX; x++) {
-          final idx = (y * width + x) * 4;
-          if (idx < 0 || idx + 3 >= pixels.length) continue;
-          if (a == 255) {
-            pixels[idx] = r;
-            pixels[idx + 1] = g;
-            pixels[idx + 2] = b;
-            pixels[idx + 3] = 255;
-          } else {
-            final dstA = pixels[idx + 3];
-            final outA = (a + dstA * (255 - a) ~/ 255).clamp(0, 255);
-            if (outA > 0) {
-              pixels[idx] =
-                  ((r * a + pixels[idx] * dstA * (255 - a) ~/ 255) ~/ outA)
-                      .clamp(0, 255);
-              pixels[idx + 1] =
-                  ((g * a + pixels[idx + 1] * dstA * (255 - a) ~/ 255) ~/
-                          outA)
-                      .clamp(0, 255);
-              pixels[idx + 2] =
-                  ((b * a + pixels[idx + 2] * dstA * (255 - a) ~/ 255) ~/
-                          outA)
-                      .clamp(0, 255);
-              pixels[idx + 3] = outA;
-            }
+      for (int x = 0; x < width; x++) {
+        final int count = counts[x];
+        if (count == 0) continue;
+
+        final int finalA = (a * count) ~/ 4;
+        final idx = (y * width + x) * 4;
+        if (idx < 0 || idx + 3 >= pixels.length) continue;
+
+        if (finalA == 255) {
+          pixels[idx] = r;
+          pixels[idx + 1] = g;
+          pixels[idx + 2] = b;
+          pixels[idx + 3] = 255;
+        } else {
+          final dstA = pixels[idx + 3];
+          final outA = (finalA + dstA * (255 - finalA) ~/ 255).clamp(0, 255);
+          if (outA > 0) {
+            pixels[idx] =
+                ((r * finalA + pixels[idx] * dstA * (255 - finalA) ~/ 255) ~/
+                        outA)
+                    .clamp(0, 255);
+            pixels[idx + 1] =
+                ((g * finalA + pixels[idx + 1] * dstA * (255 - finalA) ~/ 255) ~/
+                        outA)
+                    .clamp(0, 255);
+            pixels[idx + 2] =
+                ((b * finalA + pixels[idx + 2] * dstA * (255 - finalA) ~/ 255) ~/
+                        outA)
+                    .clamp(0, 255);
+            pixels[idx + 3] = outA;
           }
         }
       }
