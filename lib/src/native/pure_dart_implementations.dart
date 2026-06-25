@@ -2400,8 +2400,9 @@ class _PureDartImageDescriptor implements ImageDescriptor {
 
   static Future<_PureDartImageDescriptor> fromEncodedBuffer(
       _PureDartImmutableBuffer buffer) async {
-    final decoded = img.decodeImage(buffer._data);
+    var decoded = img.decodeImage(buffer._data);
     if (decoded == null) throw Exception('Failed to decode image');
+    decoded = img.bakeOrientation(decoded);
     return _PureDartImageDescriptor._(
       rgbaPixels: decoded.getBytes(order: img.ChannelOrder.rgba),
       width: decoded.width,
