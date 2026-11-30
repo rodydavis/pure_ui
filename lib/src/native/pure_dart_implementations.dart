@@ -2403,6 +2403,11 @@ class _PureDartImageDescriptor implements ImageDescriptor {
     var decoded = img.decodeImage(buffer._data);
     if (decoded == null) throw Exception('Failed to decode image');
     decoded = img.bakeOrientation(decoded);
+    if (decoded.format != img.Format.uint8 ||
+        decoded.numChannels != 4 ||
+        decoded.hasPalette) {
+      decoded = decoded.convert(format: img.Format.uint8, numChannels: 4);
+    }
     return _PureDartImageDescriptor._(
       rgbaPixels: decoded.getBytes(order: img.ChannelOrder.rgba),
       width: decoded.width,
